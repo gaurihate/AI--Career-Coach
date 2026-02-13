@@ -6,7 +6,7 @@ import { revalidatePath } from "next/cache";
 import { generateAIInsights } from "./dashboard";
 
 export async function updateUser(data) {
-  const { userId } = await auth();
+  const { userId } = await auth();      //who is currently logged in
   if (!userId) throw new Error("Unauthorized");
 
   const user = await db.user.findUnique({
@@ -67,7 +67,8 @@ export async function updateUser(data) {
   }
 }
 
-export async function getUserOnboardingStatus() {
+export async function getUserOnboardingStatus() {   //Checks if onboarding is done   
+
   const { userId } = await auth();
   if (!userId) throw new Error("Unauthorized");
 
