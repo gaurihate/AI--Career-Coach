@@ -1,0 +1,77 @@
+// ════════════════════════════════════════════════════════════════
+// STEP 1 — Add mockInterviews to your existing User model
+// Open prisma/schema.prisma and find the User model
+// Add this ONE line inside it:
+//
+//   mockInterviews  MockInterview[]
+//
+// ════════════════════════════════════════════════════════════════
+
+// Your User model should look exactly like this after editing:
+model User {
+  id              String    @id @default(uuid())
+  clerkUserId     String    @unique
+  email           String    @unique
+  name            String?
+  imageUrl        String?
+  industry        String?
+  industryInsight IndustryInsight? @relation(fields: [industry], references: [industry])
+  createdAt       DateTime  @default(now())
+  updatedAt       DateTime  @updatedAt
+  bio             String?
+  experience      Int?
+  skills          String[]
+  assessments     Assessment[]
+  resume          Resume?
+  coverLetter     CoverLetter[]
+  mockInterviews  MockInterview[]    // ← ADD THIS LINE ONLY
+}
+
+// ════════════════════════════════════════════════════════════════
+// STEP 2 — Paste these two new models at the BOTTOM of schema.prisma
+// ════════════════════════════════════════════════════════════════
+
+model MockInterview {
+  id              String    @id @default(cuid())
+  userId          String
+  user            User      @relation(fields: [userId], references: [id])
+  role            String
+  interviewType   String
+  difficulty      String
+  totalQuestions  Int
+  score           Int
+  grade           String
+  dominantEmotion String
+  emotionSummary  Json
+  report          Json
+  completedAt     DateTime  @default(now())
+  answers         InterviewAnswer[]
+
+  @@index([userId])
+  @@index([completedAt])
+}
+
+model InterviewAnswer {
+  id          String        @id @default(cuid())
+  interviewId String
+  interview   MockInterview @relation(fields: [interviewId], references: [id], onDelete: Cascade)
+  questionNo  Int
+  question    String
+  emotion     String
+  confidence  Int
+  timeTaken   Int
+}
+
+// ════════════════════════════════════════════════════════════════
+// STEP 3 — Run this in terminal after saving schema.prisma:
+//   npx prisma migrate dev --name add_mock_interview
+//
+// STEP 4 — If migration fails due to Neon connection, check:
+//   1. Your DATABASE_URL in .env is correct
+//   2. Go to neon.tech dashboard → your project → Connection String
+//   3. Make sure it starts with: postgresql://
+//   4. Add ?sslmode=require at the end if missing
+//
+// Example working Neon URL format:
+// DATABASE_URL="postgresql://user:pass@ep-xxx.neon.tech/dbname?sslmode=require"
+// ════════════════════════════════════════════════════════════════

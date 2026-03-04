@@ -27,6 +27,7 @@ model User {
   assessments   Assessment[]
   resume        Resume?
   coverLetter   CoverLetter[]
+  mockInterviews MockInterview[] 
 }
 
 model Assessment {
@@ -96,4 +97,35 @@ model IndustryInsight {
   nextUpdate    DateTime  // Scheduled update time
 
   @@index([industry])
+}
+
+model MockInterview {
+  id              String    @id @default(cuid())
+  userId          String
+  user            User      @relation(fields: [userId], references: [id])
+  role            String
+  interviewType   String
+  difficulty      String
+  totalQuestions  Int
+  score           Int
+  grade           String
+  dominantEmotion String
+  emotionSummary  Json
+  report          Json
+  completedAt     DateTime  @default(now())
+  answers         InterviewAnswer[]
+
+  @@index([userId])
+  @@index([completedAt])
+}
+
+model InterviewAnswer {
+  id          String        @id @default(cuid())
+  interviewId String
+  interview   MockInterview @relation(fields: [interviewId], references: [id], onDelete: Cascade)
+  questionNo  Int
+  question    String
+  emotion     String
+  confidence  Int
+  timeTaken   Int
 }
