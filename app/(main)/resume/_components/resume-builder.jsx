@@ -1,23 +1,20 @@
+// app/(main)/resume/_components/resume-builder.jsx
 "use client";
+import Link from "next/link";
+
 
 import { useState, useEffect } from "react";
 import { useForm, Controller } from "react-hook-form";
 import { zodResolver } from "@hookform/resolvers/zod";
 import {
-  AlertTriangle,
-  Download,
-  Edit,
-  Loader2,
-  Monitor,
-  Save,
+  Save, Download, Loader2, Sparkles,
+  User, Briefcase, GraduationCap, Code, FolderGit2,
+  Mail, Phone, Linkedin, Twitter, AlertTriangle,
+  Edit, Monitor, ChevronDown, ChevronUp, Wand2,
 } from "lucide-react";
 import { toast } from "sonner";
 import MDEditor from "@uiw/react-md-editor";
-import { Button } from "@/components/ui/button";
-import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
-import { Textarea } from "@/components/ui/textarea";
-import { Input } from "@/components/ui/input";
-import { saveResume } from "@/actions/resume";
+import { saveResume, improveWithAI } from "@/actions/resume";
 import { EntryForm } from "./entry-form";
 import useFetch from "@/hooks/use-fetch";
 import { useUser } from "@clerk/nextjs";
@@ -25,22 +22,78 @@ import { entriesToMarkdown } from "@/app/lib/helper";
 import { resumeSchema } from "@/app/lib/schema";
 import html2pdf from "html2pdf.js/dist/html2pdf.min.js";
 
-export default function ResumeBuilder({ initialContent }) {
-  const [activeTab, setActiveTab] = useState("edit");
-  const [previewContent, setPreviewContent] = useState(initialContent);
-  const { user } = useUser();
-  const [resumeMode, setResumeMode] = useState("preview");
+// ── Shared styles ─────────────────────────────────────────────────────────────
+const inputCls =
+  "w-full rounded-xl bg-zinc-800/60 border border-zinc-700/80 px-3.5 py-2.5 text-sm text-zinc-100 placeholder:text-zinc-600 focus:outline-none focus:border-cyan-500/70 focus:ring-1 focus:ring-cyan-500/20 transition-all duration-200";
+const textareaCls = inputCls + " resize-none leading-relaxed";
 
-  const {
-    control,
-    register,
-    handleSubmit,
-    watch,
-    formState: { errors },
-  } = useForm({
+// ── Section wrapper ───────────────────────────────────────────────────────────
+function Section({ title, icon: Icon, color = "text-cyan-400", bg = "bg-zinc-800", children, defaultOpen = true }) {
+  const [open, setOpen] = useState(defaultOpen);
+  return (
+    <div className="rounded-2xl border border-zinc-800 bg-zinc-900/50 overflow-hidden">
+      <button
+        type="button"
+        onClick={() => setOpen((v) => !v)}
+        className="w-full flex items-center justify-between px-5 py-3.5 hover:bg-zinc-800/40 transition-colors"
+      >
+        <div className="flex items-center gap-2.5">
+          <div className={`p-1.5 rounded-lg ${bg}`}>
+            <Icon className={`h-4 w-4 ${color}`} />
+          </div>
+          <span className="text-sm font-semibold text-zinc-200 tracking-wide">{title}</span>
+        </div>
+        {open
+          ? <ChevronUp className="h-4 w-4 text-zinc-600" />
+          : <ChevronDown className="h-4 w-4 text-zinc-600" />}
+      </button>
+      {open && (
+        <div className="px-5 pb-5 pt-2 border-t border-zinc-800/60 space-y-3">
+          {children}
+        </div>
+      )}
+    </div>
+  );
+}
+
+function Label({ children }) {
+  return (
+    <label className="block text-[11px] font-bold uppercase tracking-widest text-zinc-500 mb-1.5">
+      {children}
+    </label>
+  );
+}
+
+// ── AI Improve button ─────────────────────────────────────────────────────────
+function AIBtn({ onClick, loading, disabled }) {
+  return (
+    <button
+      type="button"
+      onClick={onClick}
+      disabled={loading || disabled}
+      className="flex items-center gap-1.5 text-[11px] font-semibold text-cyan-400 hover:text-cyan-300 disabled:opacity-40 disabled:cursor-not-allowed transition-colors px-2.5 py-1 rounded-lg hover:bg-cyan-500/10 border border-transparent hover:border-cyan-500/20"
+    >
+      {loading
+        ? <><Loader2 className="h-3 w-3 animate-spin" /> Improving…</>
+        : <><Sparkles className="h-3 w-3" /> AI Improve</>}
+    </button>
+  );
+}
+
+
+// ── Main component ────────────────────────────────────────────────────────────
+export default function ResumeBuilder({ initialContent }) {
+  const [activeTab, setActiveTab] = useState("form");
+  const [previewContent, setPreviewContent] = useState(initialContent || "");
+  const [resumeMode, setResumeMode] = useState("preview");
+  const [isGenerating, setIsGenerating] = useState(false);
+  const [aiLoading, setAiLoading] = useState({});
+  const { user } = useUser();
+
+  const { control, register, handleSubmit, watch, formState: { errors } } = useForm({
     resolver: zodResolver(resumeSchema),
     defaultValues: {
-      contactInfo: {},
+      contactInfo: { email: "", mobile: "", linkedin: "", twitter: "" },
       summary: "",
       skills: "",
       experience: [],
@@ -49,36 +102,22 @@ export default function ResumeBuilder({ initialContent }) {
     },
   });
 
-  const {
-    loading: isSaving,
-    fn: saveResumeFn,
-    data: saveResult,
-    error: saveError,
-  } = useFetch(saveResume);
+  const { loading: isSaving, fn: saveResumeFn, data: saveResult, error: saveError } = useFetch(saveResume);
 
-  // Watch form fields for preview updates
   const formValues = watch();
 
-  useEffect(() => {
-    if (initialContent) setActiveTab("preview");
-  }, [initialContent]);
+  useEffect(() => { if (initialContent) setActiveTab("markdown"); }, [initialContent]);
 
-  // Update preview content when form values change
   useEffect(() => {
-    if (activeTab === "edit") {
+    if (activeTab === "form") {
       const newContent = getCombinedContent();
-      setPreviewContent(newContent ? newContent : initialContent);
+      setPreviewContent(newContent || initialContent || "");
     }
   }, [formValues, activeTab]);
 
-  // Handle save result
   useEffect(() => {
-    if (saveResult && !isSaving) {
-      toast.success("Resume saved successfully!");
-    }
-    if (saveError) {
-      toast.error(saveError.message || "Failed to save resume");
-    }
+    if (saveResult && !isSaving) toast.success("Resume saved successfully!");
+    if (saveError) toast.error(saveError.message || "Failed to save resume");
   }, [saveResult, saveError, isSaving]);
 
   const getContactMarkdown = () => {
@@ -86,13 +125,10 @@ export default function ResumeBuilder({ initialContent }) {
     const parts = [];
     if (contactInfo.email) parts.push(`📧 ${contactInfo.email}`);
     if (contactInfo.mobile) parts.push(`📱 ${contactInfo.mobile}`);
-    if (contactInfo.linkedin)
-      parts.push(`💼 [LinkedIn](${contactInfo.linkedin})`);
+    if (contactInfo.linkedin) parts.push(`💼 [LinkedIn](${contactInfo.linkedin})`);
     if (contactInfo.twitter) parts.push(`🐦 [Twitter](${contactInfo.twitter})`);
-
     return parts.length > 0
-      ? `## <div align="center">${user.fullName}</div>
-        \n\n<div align="center">\n\n${parts.join(" | ")}\n\n</div>`
+      ? `## <div align="center">${user?.fullName || ""}</div>\n\n<div align="center">\n\n${parts.join(" | ")}\n\n</div>`
       : "";
   };
 
@@ -105,315 +141,321 @@ export default function ResumeBuilder({ initialContent }) {
       entriesToMarkdown(experience, "Work Experience"),
       entriesToMarkdown(education, "Education"),
       entriesToMarkdown(projects, "Projects"),
-    ]
-      .filter(Boolean)
-      .join("\n\n");
+    ].filter(Boolean).join("\n\n");
   };
-
-  const [isGenerating, setIsGenerating] = useState(false);
 
   const generatePDF = async () => {
     setIsGenerating(true);
     try {
       const element = document.getElementById("resume-pdf");
-      const opt = {
+      await html2pdf().set({
         margin: [15, 15],
-        filename: "resume.pdf",
+        filename: `${user?.fullName || "resume"}.pdf`,
         image: { type: "jpeg", quality: 0.98 },
         html2canvas: { scale: 2 },
         jsPDF: { unit: "mm", format: "a4", orientation: "portrait" },
-      };
-
-      await html2pdf().set(opt).from(element).save();
-    } catch (error) {
-      console.error("PDF generation error:", error);
+      }).from(element).save();
+    } catch (err) {
+      console.error("PDF error:", err);
+      toast.error("PDF generation failed");
     } finally {
       setIsGenerating(false);
     }
   };
 
-  const onSubmit = async (data) => {
-    try {
-      const formattedContent = previewContent
-        .replace(/\n/g, "\n") // Normalize newlines
-        .replace(/\n\s*\n/g, "\n\n") // Normalize multiple newlines to double newlines
-        .trim();
+  const onSubmit = async () => {
+    const formatted = previewContent.replace(/\n\s*\n/g, "\n\n").trim();
+    await saveResumeFn(formatted);
+  };
 
-      console.log(previewContent, formattedContent);
-      await saveResumeFn(previewContent);
-    } catch (error) {
-      console.error("Save error:", error);
+  // ── AI improve for summary & skills ────────────────────────────────────────
+  const improveField = async (fieldName, fieldValue, promptContext) => {
+    if (!fieldValue?.trim()) { toast.error("Add some content first to improve"); return; }
+    setAiLoading((p) => ({ ...p, [fieldName]: true }));
+    try {
+      const improved = await improveWithAI({ current: promptContext, type: fieldName });
+      // Update form field value via the watch + controlled pattern workaround
+      // We use a custom event since this component uses Controller
+      const event = new CustomEvent("ai-improve", { detail: { field: fieldName, value: improved } });
+      window.dispatchEvent(event);
+      toast.success("✨ Content improved!");
+    } catch {
+      toast.error("AI improvement failed. Try again.");
+    } finally {
+      setAiLoading((p) => ({ ...p, [fieldName]: false }));
     }
   };
 
   return (
-    <div data-color-mode="light" className="space-y-4">
-      <div className="flex flex-col md:flex-row justify-between items-center gap-2">
-        <h1 className="font-bold gradient-title text-5xl md:text-6xl">
-          Resume Builder
-        </h1>
-        <div className="space-x-2">
-          <Button
-            variant="destructive"
-            onClick={handleSubmit(onSubmit)}
-            disabled={isSaving}
-          >
-            {isSaving ? (
-              <>
-                <Loader2 className="mr-2 h-4 w-4 animate-spin" />
-                Saving...
-              </>
-            ) : (
-              <>
-                <Save className="h-4 w-4" />
-                Save
-              </>
-            )}
-          </Button>
-          <Button onClick={generatePDF} disabled={isGenerating}>
-            {isGenerating ? (
-              <>
-                <Loader2 className="h-4 w-4 animate-spin" />
-                Generating PDF...
-              </>
-            ) : (
-              <>
-                <Download className="h-4 w-4" />
-                Download PDF
-              </>
-            )}
-          </Button>
-        </div>
+    <div className="min-h-screen bg-zinc-950 text-zinc-100 pt-20 pb-16">
+      {/* Background */}
+      <div className="pointer-events-none fixed inset-0 overflow-hidden">
+        <div className="absolute top-0 left-1/3 w-[500px] h-[300px] bg-cyan-500/4 blur-[120px] rounded-full" />
+        <div className="absolute bottom-0 right-0 w-[400px] h-[400px] bg-violet-500/4 blur-[120px] rounded-full" />
+        <div className="absolute inset-0 opacity-[0.025]"
+          style={{ backgroundImage: "linear-gradient(to right,#71717a 1px,transparent 1px),linear-gradient(to bottom,#71717a 1px,transparent 1px)", backgroundSize: "48px 48px" }} />
       </div>
 
-      <Tabs value={activeTab} onValueChange={setActiveTab}>
-        <TabsList>
-          <TabsTrigger value="edit">Form</TabsTrigger>
-          <TabsTrigger value="preview">Markdown</TabsTrigger>
-        </TabsList>
+      <div className="relative container mx-auto max-w-5xl px-4">
 
-        <TabsContent value="edit">
-          <form onSubmit={handleSubmit(onSubmit)} className="space-y-8">
+        {/* ── Page header ─────────────────────────────────────────────── */}
+        <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4 mb-8">
+          <div>
+            <div className="inline-flex items-center gap-2 border border-cyan-500/20 bg-cyan-500/5 text-cyan-400 rounded-full px-3 py-1 text-xs font-semibold mb-2">
+              <Sparkles className="h-3 w-3" /> AI-Powered Resume Builder
+            </div>
+            <h1 className="text-3xl font-bold tracking-tight text-zinc-100">Resume Builder</h1>
+            <p className="text-zinc-500 text-sm mt-0.5">Build, improve with AI, preview and download</p>
+          </div>
+          <div className="flex items-center gap-2">
+            <button type="button" onClick={generatePDF} disabled={isGenerating}
+              className="flex items-center gap-2 rounded-xl border border-zinc-700 bg-zinc-800/60 px-4 py-2.5 text-sm font-medium text-zinc-300 hover:bg-zinc-700 transition-colors disabled:opacity-50">
+              {isGenerating ? <Loader2 className="h-4 w-4 animate-spin" /> : <Download className="h-4 w-4" />}
+              {isGenerating ? "Generating…" : "Download PDF"}
+            </button>
+            <button type="button" onClick={handleSubmit(onSubmit)} disabled={isSaving}
+              className="flex items-center gap-2 rounded-xl bg-cyan-500 hover:bg-cyan-400 text-zinc-950 font-bold px-4 py-2.5 text-sm transition-colors shadow-lg shadow-cyan-500/20 disabled:opacity-60">
+              {isSaving ? <Loader2 className="h-4 w-4 animate-spin" /> : <Save className="h-4 w-4" />}
+              {isSaving ? "Saving…" : "Save"}
+            </button>
+          </div>
+        </div>
+
+        {/* ── Tab switcher ─────────────────────────────────────────────── */}
+        <div className="flex gap-1 p-1 rounded-xl bg-zinc-900 border border-zinc-800 w-fit mb-6">
+          {[
+            { key: "form", label: "Form Editor", icon: Edit },
+            { key: "markdown", label: "Markdown Preview", icon: Monitor },
+          ].map(({ key, label, icon: Icon }) => (
+            <button key={key} type="button" onClick={() => setActiveTab(key)}
+              className={`flex items-center gap-2 px-4 py-2 rounded-lg text-sm font-medium transition-all duration-200
+                ${activeTab === key ? "bg-zinc-700 text-zinc-100 shadow-sm" : "text-zinc-500 hover:text-zinc-300"}`}>
+              <Icon className="h-3.5 w-3.5" />
+              {label}
+            </button>
+          ))}
+        </div>
+
+        {/* ══════════════════════════════════════════════════════════════
+            FORM TAB
+        ══════════════════════════════════════════════════════════════ */}
+        {activeTab === "form" && (
+          <form onSubmit={handleSubmit(onSubmit)} className="space-y-4">
+
             {/* Contact Information */}
-            <div className="space-y-4">
-              <h3 className="text-lg font-medium">Contact Information</h3>
-              <div className="grid grid-cols-1 md:grid-cols-2 gap-4 p-4 border rounded-lg bg-muted/50">
-                <div className="space-y-2">
-                  <label className="text-sm font-medium">Email</label>
-                  <Input
-                    {...register("contactInfo.email")}
-                    type="email"
-                    placeholder="your@email.com"
-                    error={errors.contactInfo?.email}
-                  />
-                  {errors.contactInfo?.email && (
-                    <p className="text-sm text-red-500">
-                      {errors.contactInfo.email.message}
-                    </p>
-                  )}
+            <Section title="Contact Information" icon={User} color="text-cyan-400" bg="bg-cyan-500/10">
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                <div>
+                  <Label>Email</Label>
+                  <div className="relative">
+                    <Mail className="absolute left-3 top-1/2 -translate-y-1/2 h-3.5 w-3.5 text-zinc-600 pointer-events-none" />
+                    <input {...register("contactInfo.email")} type="email"
+                      placeholder="your@email.com" className={inputCls + " pl-9"} />
+                  </div>
+                  {errors.contactInfo?.email && <p className="mt-1 text-xs text-red-400">{errors.contactInfo.email.message}</p>}
                 </div>
-                <div className="space-y-2">
-                  <label className="text-sm font-medium">Mobile Number</label>
-                  <Input
-                    {...register("contactInfo.mobile")}
-                    type="tel"
-                    placeholder="+1 234 567 8900"
-                  />
-                  {errors.contactInfo?.mobile && (
-                    <p className="text-sm text-red-500">
-                      {errors.contactInfo.mobile.message}
-                    </p>
-                  )}
+                <div>
+                  <Label>Mobile Number</Label>
+                  <div className="relative">
+                    <Phone className="absolute left-3 top-1/2 -translate-y-1/2 h-3.5 w-3.5 text-zinc-600 pointer-events-none" />
+                    <input {...register("contactInfo.mobile")} type="tel"
+                      placeholder="+91 9000000000" className={inputCls + " pl-9"} />
+                  </div>
                 </div>
-                <div className="space-y-2">
-                  <label className="text-sm font-medium">LinkedIn URL</label>
-                  <Input
-                    {...register("contactInfo.linkedin")}
-                    type="url"
-                    placeholder="https://linkedin.com/in/your-profile"
-                  />
-                  {errors.contactInfo?.linkedin && (
-                    <p className="text-sm text-red-500">
-                      {errors.contactInfo.linkedin.message}
-                    </p>
-                  )}
+                <div>
+                  <Label>LinkedIn URL</Label>
+                  <div className="relative">
+                    <Linkedin className="absolute left-3 top-1/2 -translate-y-1/2 h-3.5 w-3.5 text-zinc-600 pointer-events-none" />
+                    <input {...register("contactInfo.linkedin")} type="url"
+                      placeholder="https://linkedin.com/in/yourname" className={inputCls + " pl-9"} />
+                  </div>
                 </div>
-                <div className="space-y-2">
-                  <label className="text-sm font-medium">
-                    Twitter/X Profile
-                  </label>
-                  <Input
-                    {...register("contactInfo.twitter")}
-                    type="url"
-                    placeholder="https://twitter.com/your-handle"
-                  />
-                  {errors.contactInfo?.twitter && (
-                    <p className="text-sm text-red-500">
-                      {errors.contactInfo.twitter.message}
-                    </p>
-                  )}
+                <div>
+                  <Label>Twitter / X</Label>
+                  <div className="relative">
+                    <Twitter className="absolute left-3 top-1/2 -translate-y-1/2 h-3.5 w-3.5 text-zinc-600 pointer-events-none" />
+                    <input {...register("contactInfo.twitter")} type="url"
+                      placeholder="https://twitter.com/yourhandle" className={inputCls + " pl-9"} />
+                  </div>
                 </div>
               </div>
-            </div>
+            </Section>
 
-            {/* Summary */}
-            <div className="space-y-4">
-              <h3 className="text-lg font-medium">Professional Summary</h3>
+            {/* Professional Summary */}
+            <Section title="Professional Summary" icon={User} color="text-sky-400" bg="bg-sky-500/10">
               <Controller
                 name="summary"
                 control={control}
                 render={({ field }) => (
-                  <Textarea
-                    {...field}
-                    className="h-32"
-                    placeholder="Write a compelling professional summary..."
-                    error={errors.summary}
-                  />
+                  <div>
+                    <div className="flex items-center justify-between mb-1.5">
+                      <Label>Summary</Label>
+                      <AIBtn
+                        loading={aiLoading["summary"]}
+                        disabled={!field.value}
+                        onClick={() =>
+                          improveWithAI({
+                            current: `Write a powerful ATS-optimized professional summary for a ${user?.fullName || "candidate"} in tech.\n\nCurrent draft:\n${field.value}\n\nRequirements:\n1. Start with a strong hook (job title + years of experience)\n2. Mention 2-3 key technical skills\n3. Include a value proposition (what you bring to the employer)\n4. End with career goal aligned to the target role\n5. Keep it to 3-4 sentences, no first-person pronouns\n6. Make it ATS-friendly with relevant keywords`,
+                            type: "summary",
+                          }).then((improved) => {
+                            if (improved) field.onChange(improved);
+                            toast.success("✨ Summary improved!");
+                          }).catch(() => toast.error("AI improvement failed"))
+                        }
+                      />
+                    </div>
+                    <textarea
+                      {...field}
+                      rows={4}
+                      placeholder="Motivated Information Technology undergraduate with hands-on experience in MERN Stack, MySQL, DSA (Java), OOP, and RESTful APIs. Seeking an entry-level Software Engineer role to build scalable real-world software solutions."
+                      className={textareaCls}
+                    />
+                    <p className="mt-1.5 text-[11px] text-zinc-600">
+                      Tip: Write a rough draft then click ✨ AI Improve — it rewrites with ATS keywords and strong phrasing
+                    </p>
+                    {errors.summary && <p className="text-xs text-red-400 mt-1">{errors.summary.message}</p>}
+                  </div>
                 )}
               />
-              {errors.summary && (
-                <p className="text-sm text-red-500">{errors.summary.message}</p>
-              )}
-            </div>
+            </Section>
 
             {/* Skills */}
-            <div className="space-y-4">
-              <h3 className="text-lg font-medium">Skills</h3>
+            <Section title="Skills" icon={Code} color="text-amber-400" bg="bg-amber-500/10">
               <Controller
                 name="skills"
                 control={control}
                 render={({ field }) => (
-                  <Textarea
-                    {...field}
-                    className="h-32"
-                    placeholder="List your key skills..."
-                    error={errors.skills}
-                  />
+                  <div>
+                    <div className="flex items-center justify-between mb-1.5">
+                      <Label>Skills (format freely or use categories)</Label>
+                      <AIBtn
+                        loading={aiLoading["skills"]}
+                        disabled={!field.value}
+                        onClick={() =>
+                          improveWithAI({
+                            current: `Improve and organize these skills for an ATS-optimized resume:\n\n${field.value}\n\nFormat them into clear categories:\n- Programming Languages\n- Web Technologies\n- Backend Technologies\n- Databases\n- Tools & Platforms\n- Soft Skills\n\nReturn only the formatted skill list, no explanations.`,
+                            type: "skills",
+                          }).then((improved) => {
+                            if (improved) field.onChange(improved);
+                            toast.success("✨ Skills organized!");
+                          }).catch(() => toast.error("AI improvement failed"))
+                        }
+                      />
+                    </div>
+                    <textarea
+                      {...field}
+                      rows={4}
+                      placeholder={
+                        "Programming Languages: Java, C, JavaScript\nWeb Technologies: HTML, CSS, React.js\nBackend: Node.js, Express.js, RESTful APIs\nDatabases: MongoDB, MySQL\nTools: Git, GitHub, VS Code\nSoft Skills: Leadership, Teamwork, Problem Solving"
+                      }
+                      className={textareaCls}
+                    />
+                    <p className="mt-1.5 text-[11px] text-zinc-600">
+                      Tip: List your skills then click ✨ AI Improve to auto-organize into ATS-friendly categories
+                    </p>
+                    {errors.skills && <p className="text-xs text-red-400 mt-1">{errors.skills.message}</p>}
+                  </div>
                 )}
               />
-              {errors.skills && (
-                <p className="text-sm text-red-500">{errors.skills.message}</p>
-              )}
-            </div>
+            </Section>
 
-            {/* Experience */}
-            <div className="space-y-4">
-              <h3 className="text-lg font-medium">Work Experience</h3>
-              <Controller
-                name="experience"
-                control={control}
-                render={({ field }) => (
-                  <EntryForm
-                    type="Experience"
-                    entries={field.value}
-                    onChange={field.onChange}
-                  />
-                )}
-              />
-              {errors.experience && (
-                <p className="text-sm text-red-500">
-                  {errors.experience.message}
-                </p>
-              )}
-            </div>
+            {/* Work Experience */}
+            <Section title="Work Experience" icon={Briefcase} color="text-violet-400" bg="bg-violet-500/10">
+              <Controller name="experience" control={control} render={({ field }) => (
+                <EntryForm type="Experience" entries={field.value} onChange={field.onChange} />
+              )} />
+              {errors.experience && <p className="text-xs text-red-400">{errors.experience.message}</p>}
+            </Section>
 
             {/* Education */}
-            <div className="space-y-4">
-              <h3 className="text-lg font-medium">Education</h3>
-              <Controller
-                name="education"
-                control={control}
-                render={({ field }) => (
-                  <EntryForm
-                    type="Education"
-                    entries={field.value}
-                    onChange={field.onChange}
-                  />
-                )}
-              />
-              {errors.education && (
-                <p className="text-sm text-red-500">
-                  {errors.education.message}
-                </p>
-              )}
-            </div>
+            <Section title="Education" icon={GraduationCap} color="text-emerald-400" bg="bg-emerald-500/10">
+              <Controller name="education" control={control} render={({ field }) => (
+                <EntryForm type="Education" entries={field.value} onChange={field.onChange} />
+              )} />
+              {errors.education && <p className="text-xs text-red-400">{errors.education.message}</p>}
+            </Section>
 
             {/* Projects */}
-            <div className="space-y-4">
-              <h3 className="text-lg font-medium">Projects</h3>
-              <Controller
-                name="projects"
-                control={control}
-                render={({ field }) => (
-                  <EntryForm
-                    type="Project"
-                    entries={field.value}
-                    onChange={field.onChange}
-                  />
-                )}
-              />
-              {errors.projects && (
-                <p className="text-sm text-red-500">
-                  {errors.projects.message}
-                </p>
-              )}
+            <Section title="Projects" icon={FolderGit2} color="text-pink-400" bg="bg-pink-500/10" defaultOpen={false}>
+              <Controller name="projects" control={control} render={({ field }) => (
+                <EntryForm type="Project" entries={field.value} onChange={field.onChange} />
+              )} />
+              {errors.projects && <p className="text-xs text-red-400">{errors.projects.message}</p>}
+            </Section>
+
+            {/* Bottom save bar */}
+            <div className="flex items-center justify-between rounded-2xl border border-zinc-800 bg-zinc-900/60 px-5 py-4">
+              <p className="text-sm text-zinc-500 hidden sm:block">Changes are not auto-saved</p>
+              <div className="flex gap-2 ml-auto">
+                <button type="button" onClick={generatePDF} disabled={isGenerating}
+                  className="flex items-center gap-2 rounded-xl border border-zinc-700 bg-zinc-800/60 px-4 py-2 text-sm font-medium text-zinc-300 hover:bg-zinc-700 transition-colors disabled:opacity-50">
+                  {isGenerating ? <Loader2 className="h-4 w-4 animate-spin" /> : <Download className="h-4 w-4" />}
+                  PDF
+                </button>
+                <button type="submit" disabled={isSaving}
+                  className="flex items-center gap-2 rounded-xl bg-cyan-500 hover:bg-cyan-400 text-zinc-950 font-bold px-4 py-2 text-sm transition-colors disabled:opacity-60">
+                  {isSaving ? <Loader2 className="h-4 w-4 animate-spin" /> : <Save className="h-4 w-4" />}
+                  {isSaving ? "Saving…" : "Save Resume"}
+                </button>
+              </div>
             </div>
           </form>
-        </TabsContent>
+        )}
 
-        <TabsContent value="preview">
-          {activeTab === "preview" && (
-            <Button
-              variant="link"
-              type="button"
-              className="mb-2"
-              onClick={() =>
-                setResumeMode(resumeMode === "preview" ? "edit" : "preview")
-              }
-            >
-              {resumeMode === "preview" ? (
-                <>
-                  <Edit className="h-4 w-4" />
-                  Edit Resume
-                </>
-              ) : (
-                <>
-                  <Monitor className="h-4 w-4" />
-                  Show Preview
-                </>
+        {/* ══════════════════════════════════════════════════════════════
+            MARKDOWN TAB
+        ══════════════════════════════════════════════════════════════ */}
+        {activeTab === "markdown" && (
+          <div data-color-mode="dark" className="space-y-4">
+            <div className="flex items-center justify-between flex-wrap gap-3">
+              <button type="button"
+                onClick={() => setResumeMode((m) => (m === "preview" ? "edit" : "preview"))}
+                className="flex items-center gap-2 rounded-xl border border-zinc-700 bg-zinc-800/60 px-4 py-2 text-sm font-medium text-zinc-300 hover:bg-zinc-700 transition-colors">
+                {resumeMode === "preview"
+                  ? <><Edit className="h-4 w-4" /> Edit Markdown</>
+                  : <><Monitor className="h-4 w-4" /> Show Preview</>}
+              </button>
+              {resumeMode !== "preview" && (
+                <div className="flex items-center gap-2 rounded-xl border border-amber-500/30 bg-amber-500/5 px-4 py-2 text-xs text-amber-400">
+                  <AlertTriangle className="h-3.5 w-3.5 shrink-0" />
+                  Editing markdown directly — form updates will override these changes
+                </div>
               )}
-            </Button>
-          )}
-
-          {activeTab === "preview" && resumeMode !== "preview" && (
-            <div className="flex p-3 gap-2 items-center border-2 border-yellow-600 text-yellow-600 rounded mb-2">
-              <AlertTriangle className="h-5 w-5" />
-              <span className="text-sm">
-                You will lose editied markdown if you update the form data.
-              </span>
             </div>
-          )}
-          <div className="border rounded-lg">
-            <MDEditor
-              value={previewContent}
-              onChange={setPreviewContent}
-              height={800}
-              preview={resumeMode}
-            />
-          </div>
-          <div className="hidden">
-            <div id="resume-pdf">
-              <MDEditor.Markdown
-                source={previewContent}
-                style={{
-                  background: "white",
-                  color: "black",
-                }}
+
+            <div className="rounded-2xl border border-zinc-800 overflow-hidden shadow-2xl">
+              <MDEditor
+                value={previewContent}
+                onChange={setPreviewContent}
+                height={720}
+                preview={resumeMode}
               />
             </div>
+
+            <div className="hidden">
+              <div id="resume-pdf">
+                <MDEditor.Markdown
+                  source={previewContent}
+                  style={{ background: "white", color: "black", padding: "24px" }}
+                />
+              </div>
+            </div>
+
+            <div className="flex justify-end gap-2">
+              <button type="button" onClick={generatePDF} disabled={isGenerating}
+                className="flex items-center gap-2 rounded-xl border border-zinc-700 bg-zinc-800/60 px-4 py-2.5 text-sm font-medium text-zinc-300 hover:bg-zinc-700 transition-colors disabled:opacity-50">
+                {isGenerating ? <Loader2 className="h-4 w-4 animate-spin" /> : <Download className="h-4 w-4" />}
+                Download PDF
+              </button>
+              <button type="button" onClick={() => saveResumeFn(previewContent)} disabled={isSaving}
+                className="flex items-center gap-2 rounded-xl bg-cyan-500 hover:bg-cyan-400 text-zinc-950 font-bold px-4 py-2.5 text-sm transition-colors disabled:opacity-60">
+                {isSaving ? <Loader2 className="h-4 w-4 animate-spin" /> : <Save className="h-4 w-4" />}
+                {isSaving ? "Saving…" : "Save Resume"}
+              </button>
+            </div>
           </div>
-        </TabsContent>
-      </Tabs>
+        )}
+      </div>
     </div>
   );
 }

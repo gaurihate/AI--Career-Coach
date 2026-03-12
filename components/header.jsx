@@ -1,4 +1,5 @@
 import React from "react";
+
 import {
   PenBox, LayoutDashboard, FileText, GraduationCap,
   ChevronDown, StarsIcon, Video, BarChart2, FileSearch,
@@ -77,6 +78,7 @@ export default async function Header() {
                   </p>
 
                   <NavItem href="/resume" icon={FileText} label="Build Resume" />
+
                   <NavItem href="/resume-analyzer" icon={FileSearch} label="Resume Analyzer" badge="AI" />
                   <NavItem href="/ai-cover-letter" icon={PenBox} label="Cover Letter" />
 

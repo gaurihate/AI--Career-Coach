@@ -21,7 +21,6 @@ function speakText(text, onEnd) {
     window.speechSynthesis.cancel();
     const utter = new SpeechSynthesisUtterance(text);
     utter.rate = 0.9; utter.pitch = 1; utter.volume = 1;
-    // Load voices — may be async in Chrome
     const setVoice = () => {
         const voices = window.speechSynthesis.getVoices();
         const pick = voices.find(v => v.lang.startsWith("en") && v.name.includes("Google"))
@@ -51,9 +50,10 @@ export default function MockInterviewSession() {
     const streamRef = useRef(null);
     const timerRef = useRef(null);
     const questionStartTime = useRef(Date.now());
-    const answersRef = useRef([]); // keep in sync with state for finalize
+    const answersRef = useRef([]);
 
     // ── State ─────────────────────────────────────────────────────────────────
+    const [camReady, setCamReady] = useState(false); // ← NEW: track when video is actually playing
     const [camOn, setCamOn] = useState(true);
     const [micOn, setMicOn] = useState(true);
     const [camError, setCamError] = useState(false);
@@ -70,52 +70,70 @@ export default function MockInterviewSession() {
     const [conf, setConf] = useState(0);
 
     // ── Camera ────────────────────────────────────────────────────────────────
+    // FIX: Use a callback ref so we attach the stream the instant React mounts
+    // the <video> element — no polling, no race condition.
+    const setVideoRef = useCallback((videoEl) => {
+        videoRef.current = videoEl;
+        if (!videoEl || !streamRef.current) return;
+        attachStreamToVideo(videoEl, streamRef.current);
+    }, []);
+
+    function attachStreamToVideo(videoEl, stream) {
+        // Guard: don't re-attach if already set
+        if (videoEl.srcObject === stream) return;
+
+        videoEl.srcObject = stream;
+        videoEl.muted = true;
+        videoEl.playsInline = true;
+
+        const tryPlay = () => {
+            videoEl.play()
+                .then(() => setCamReady(true))
+                .catch(err => {
+                    // NotAllowedError usually means autoplay policy — retry on user gesture
+                    console.warn("[camera] play() blocked:", err.message);
+                    // Still mark ready so the black overlay is hidden; the video
+                    // element's autoPlay attr will handle it on interaction.
+                    setCamReady(true);
+                });
+        };
+
+        if (videoEl.readyState >= 2) {
+            // Metadata already loaded (unlikely on first attach, but handle it)
+            tryPlay();
+        } else {
+            videoEl.onloadedmetadata = () => tryPlay();
+        }
+    }
+
     useEffect(() => {
         let mounted = true;
+
         async function startCam() {
             try {
                 const stream = await navigator.mediaDevices.getUserMedia({
                     video: { width: { ideal: 640 }, height: { ideal: 480 }, facingMode: "user" },
                     audio: true,
                 });
+
                 if (!mounted) { stream.getTracks().forEach(t => t.stop()); return; }
+
                 streamRef.current = stream;
 
-                // Wait for videoRef to be available in DOM
-                const attachStream = (video) => {
-                    video.srcObject = stream;
-                    video.muted = true;
-                    video.playsInline = true;
-                    // Use both onloadedmetadata and direct play() for maximum browser compat
-                    video.onloadedmetadata = () => {
-                        video.play().catch(e => console.warn("[camera] play() failed:", e.message));
-                    };
-                    // Fallback: try playing directly too (some browsers skip onloadedmetadata)
-                    setTimeout(() => {
-                        if (video.paused) {
-                            video.play().catch(e => console.warn("[camera] delayed play() failed:", e.message));
-                        }
-                    }, 500);
-                };
-
+                // If the callback ref already fired (videoRef.current is set),
+                // attach immediately. Otherwise attachStreamToVideo will be
+                // called when the callback ref fires.
                 if (videoRef.current) {
-                    attachStream(videoRef.current);
-                } else {
-                    // Poll until videoRef is set (React may not have committed yet)
-                    const poll = setInterval(() => {
-                        if (videoRef.current) {
-                            attachStream(videoRef.current);
-                            clearInterval(poll);
-                        }
-                    }, 100);
-                    setTimeout(() => clearInterval(poll), 5000);
+                    attachStreamToVideo(videoRef.current, stream);
                 }
             } catch (err) {
                 console.error("[camera] Permission denied or error:", err.name, err.message);
                 if (mounted) setCamError(true);
             }
         }
+
         startCam();
+
         return () => {
             mounted = false;
             streamRef.current?.getTracks().forEach(t => t.stop());
@@ -140,7 +158,6 @@ export default function MockInterviewSession() {
                 }
             } catch (err) {
                 console.error("[session] Question load failed:", err);
-                // Emergency fallback
                 setQuestions([
                     `Tell me about yourself and your interest in ${role}.`,
                     "Describe your most challenging project.",
@@ -215,7 +232,7 @@ export default function MockInterviewSession() {
         return () => clearInterval(timerRef.current);
     }, [currentIdx, phase]);
 
-    // ── Finalize (save + report) ──────────────────────────────────────────────
+    // ── Finalize ──────────────────────────────────────────────────────────────
     useEffect(() => {
         if (phase !== "saving") return;
         streamRef.current?.getTracks().forEach(t => t.stop());
@@ -224,7 +241,6 @@ export default function MockInterviewSession() {
             const finalAnswers = answersRef.current;
             console.log("[session] Finalizing with", finalAnswers.length, "answers");
             try {
-                // 1. Generate report
                 const reportRes = await fetch("/api/mock-interview/report", {
                     method: "POST",
                     headers: { "Content-Type": "application/json" },
@@ -232,7 +248,6 @@ export default function MockInterviewSession() {
                 });
                 const { report } = await reportRes.json();
 
-                // 2. Save to DB
                 const saveRes = await fetch("/api/mock-interview/save", {
                     method: "POST",
                     headers: { "Content-Type": "application/json" },
@@ -341,20 +356,33 @@ export default function MockInterviewSession() {
                                 </div>
                             ) : (
                                 <>
+                                    {/* ── FIX: use callback ref (setVideoRef) instead of plain ref ── */}
                                     <video
-                                        ref={videoRef}
+                                        ref={setVideoRef}
                                         autoPlay
                                         playsInline
                                         muted
-                                        className={`w-full h-full object-cover transition-opacity duration-300 ${camOn ? "opacity-100" : "opacity-0"}`}
+                                        className={`w-full h-full object-cover transition-opacity duration-300 ${camOn && camReady ? "opacity-100" : "opacity-0"}`}
                                     />
-                                    {!camOn && (
+
+                                    {/* Show spinner until camera is actually playing */}
+                                    {!camReady && !camError && (
+                                        <div className="absolute inset-0 flex items-center justify-center bg-zinc-900">
+                                            <div className="relative w-10 h-10">
+                                                <div className="absolute inset-0 rounded-full border-2 border-zinc-700" />
+                                                <div className="absolute inset-0 rounded-full border-2 border-t-cyan-400 animate-spin" />
+                                            </div>
+                                        </div>
+                                    )}
+
+                                    {!camOn && camReady && (
                                         <div className="absolute inset-0 flex items-center justify-center bg-zinc-950">
                                             <VideoOff className="h-8 w-8 text-zinc-700" />
                                         </div>
                                     )}
                                 </>
                             )}
+
                             {/* REC badge */}
                             <div className="absolute top-2.5 left-2.5 flex items-center gap-1.5 bg-zinc-950/80 backdrop-blur-sm rounded-full px-2.5 py-1">
                                 <span className="h-2 w-2 rounded-full bg-red-500 animate-pulse" />
